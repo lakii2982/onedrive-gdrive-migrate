@@ -1,0 +1,46 @@
+name: onedrive-to-gdrive
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: migrate
+  cancel-in-progress: false
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Install rclone
+        run: |
+          curl -fsSL -o /tmp/rclone.zip https://downloads.rclone.org/rclone-current-linux-amd64.zip
+          unzip -qo /tmp/rclone.zip -d /tmp/rclone
+          sudo cp /tmp/rclone/rclone-*/rclone /usr/local/bin/rclone
+          sudo chmod +x /usr/local/bin/rclone
+          rclone version | head -1
+      - name: Write rclone config
+        env:
+          RCLONE_CONF_B64: ${{ secrets.RCLONE_CONF_B64 }}
+        run: |
+          mkdir -p "$HOME/.config/rclone"
+          printf '%s' "$RCLONE_CONF_B64" | base64 -d > "$HOME/.config/rclone/rclone.conf"
+          chmod 600 "$HOME/.config/rclone/rclone.conf"
+          rclone about onedrive:
+          rclone about gdrive:
+      - name: Copy OneDrive to Google Drive
+        run: |
+          rclone copy onedrive: "gdrive:OneDrive-个人归档 2026-12-14" \
+            --exclude '个人保管库/**' \
+            --transfers 16 --checkers 16 \
+            --drive-chunk-size 128M --drive-upload-cutoff 128M \
+            --buffer-size 64M \
+            --drive-stop-on-upload-limit \
+            --retries 5 --low-level-retries 20 \
+            --stats 60s --stats-one-line \
+            --log-level NOTICE
+      - name: Verify (size check)
+        if: success()
+        run: |
+          rclone check onedrive: "gdrive:OneDrive-个人归档 2026-12-14" --exclude '个人保管库/**' --size-only --one-way --fast-list
